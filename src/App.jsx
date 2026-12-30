@@ -1,5 +1,26 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import "./App.css";
+
+const STORAGE_KEY = "nookery_shelves_v1";
+
+const SPINE_COLORS = [
+  "#C87D55", "#4A6B5D", "#5C6F8C", "#8C4A52",
+  "#B88A44", "#6E7F91", "#7D5A50", "#556B4F",
+  "#8A6B8C", "#A45D5D", "#4F6D7A", "#9C7A54",
+];
+
+const DECOR_CATALOG = [
+  { emoji: "🪴", label: "Potted Monstera" },
+  { emoji: "🕯️", label: "Vanilla Candle" },
+  { emoji: "☕", label: "Warm Mug" },
+  { emoji: "🐈", label: "Sleeping Cat" },
+  { emoji: "💐", label: "Dried Flowers" },
+  { emoji: "🕰️", label: "Vintage Clock" },
+  { emoji: "📻", label: "Retro Radio" },
+  { emoji: "🧸", label: "Cozy Bear" },
+  { emoji: "🔮", label: "Crystal Ball" },
+  { emoji: "🫖", label: "Ceramic Teapot" },
+];
 
 const INITIAL_SHELVES = [
   {
@@ -7,9 +28,7 @@ const INITIAL_SHELVES = [
     items: [
       { id: "b1", type: "book", title: "Dune", author: "Frank Herbert", pages: 412, color: "#C87D55", height: 182 },
       { id: "b2", type: "book", title: "The Hobbit", author: "J.R.R. Tolkien", pages: 310, color: "#4A6B5D", height: 165 },
-      { id: "b3", type: "book", title: "Piranesi", author: "Susanna Clarke", pages: 245, color: "#5C6F8C", height: 160 },
       { id: "d1", type: "decor", emoji: "🪴", label: "Potted Monstera" },
-      { id: "b4", type: "book", title: "Pachinko", author: "Min Jin Lee", pages: 490, color: "#8C4A52", height: 188 },
     ],
   },
   {
@@ -17,23 +36,105 @@ const INITIAL_SHELVES = [
     items: [
       { id: "d2", type: "decor", emoji: "🕯️", label: "Vanilla Candle" },
       { id: "b5", type: "book", title: "Circe", author: "Madeline Miller", pages: 393, color: "#B88A44", height: 176 },
-      { id: "b6", type: "book", title: "Normal People", author: "Sally Rooney", pages: 266, color: "#6E7F91", height: 158 },
-      { id: "d3", type: "decor", emoji: "☕", label: "Warm Mug" },
     ],
   },
-  {
-    id: "shelf-3",
-    items: [],
-  },
+  { id: "shelf-3", items: [] },
 ];
 
 function getSpineWidth(pages) {
-  return Math.min(Math.max(Math.round(pages / 9), 30), 62);
+  return Math.min(Math.max(Math.round((pages || 280) / 9), 30), 62);
+}
+
+function pickRandomColor() {
+  return SPINE_COLORS[Math.floor(Math.random() * SPINE_COLORS.length)];
+}
+
+function pickRandomHeight() {
+  return Math.floor(Math.random() * (190 - 152 + 1)) + 152;
 }
 
 export default function App() {
-  const [shelves, setShelves] = useState(INITIAL_SHELVES);
-  const [selectedBook, setSelectedBook] = useState(null);
+  const [shelves, setShelves] = useState(() => {
+    const saved = localStorage.getItem(STORAGE_KEY);
+    return saved ? JSON.parse(saved) : INITIAL_SHELVES;
+  });
+
+  const [selectedItem, setSelectedItem] = useState(null);
+  const [activeModal, setActiveModal] = useState(null); // "book" | "decor" | null
+  const [targetShelfId, setTargetShelfId] = useState("shelf-1");
+
+  // Book search state
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchResults, setSearchResults] = useState([]);
+  const [isSearching, setIsSearching] = useState(false);
+
+  // Auto-save whenever shelves change
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(shelves));
+  }, [shelves]);
+
+  const handleSearchBooks = async (e) => {
+    e.preventDefault();
+    if (!searchQuery.trim()) return;
+
+    setIsSearching(true);
+    try {
+      const url = `https://openlibrary.org/search.json?q=${encodeURIComponent(
+        searchQuery
+      )}&limit=6&fields=key,title,author_name,number_of_pages_median,cover_i`;
+      const res = await fetch(url);
+      const data = await res.json();
+      setSearchResults(data.docs || []);
+    } catch (err) {
+      console.error("Open Library search failed:", err);
+    } finally {
+      setIsSearching(false);
+    }
+  };
+
+  const handleAddBook = (doc) => {
+    const newBook = {
+      id: `book-${Date.now()}`,
+      type: "book",
+      title: doc.title,
+      author: doc.author_name?.[0] || "Unknown Author",
+      pages: doc.number_of_pages_median || 280,
+      color: pickRandomColor(),
+      height: pickRandomHeight(),
+      coverUrl: doc.cover_i
+        ? `https://covers.openlibrary.org/b/id/${doc.cover_i}-M.jpg`
+        : null,
+    };
+
+    setShelves((prev) =>
+      prev.map((shelf) =>
+        shelf.id === targetShelfId
+          ? { ...shelf, items: [...shelf.items, newBook] }
+          : shelf
+      )
+    );
+    setActiveModal(null);
+    setSearchQuery("");
+    setSearchResults([]);
+  };
+
+  const handleAddDecor = (decor) => {
+    const newDecor = {
+      id: `decor-${Date.now()}`,
+      type: "decor",
+      emoji: decor.emoji,
+      label: decor.label,
+    };
+
+    setShelves((prev) =>
+      prev.map((shelf) =>
+        shelf.id === targetShelfId
+          ? { ...shelf, items: [...shelf.items, newDecor] }
+          : shelf
+      )
+    );
+    setActiveModal(null);
+  };
 
   const handleRemoveItem = (shelfId, itemId) => {
     setShelves((prev) =>
@@ -43,14 +144,22 @@ export default function App() {
           : shelf
       )
     );
-    setSelectedBook(null);
+    setSelectedItem(null);
   };
 
   return (
     <div className="nook-page">
       <header className="nook-header">
         <h1>Nookery</h1>
-        <p>Click any book to inspect or remove it.</p>
+        <p>Curate your cozy digital bookshelf.</p>
+        <div className="toolbar">
+          <button className="btn-primary" onClick={() => setActiveModal("book")}>
+            + Add Book
+          </button>
+          <button className="btn-secondary" onClick={() => setActiveModal("decor")}>
+            + Add Decor
+          </button>
+        </div>
       </header>
 
       <main className="bookcase">
@@ -67,15 +176,20 @@ export default function App() {
                       width: `${getSpineWidth(item.pages)}px`,
                       height: `${item.height}px`,
                     }}
-                    onClick={() => setSelectedBook({ ...item, shelfId: shelf.id })}
+                    onClick={() => setSelectedItem({ ...item, shelfId: shelf.id })}
                     title={`${item.title} by ${item.author}`}
                   >
                     <span className="spine-title">{item.title}</span>
                   </button>
                 ) : (
-                  <div key={item.id} className="decor-item" title={item.label}>
+                  <button
+                    key={item.id}
+                    className="decor-item"
+                    onClick={() => setSelectedItem({ ...item, shelfId: shelf.id })}
+                    title={item.label}
+                  >
                     {item.emoji}
-                  </div>
+                  </button>
                 )
               )}
             </div>
@@ -84,24 +198,136 @@ export default function App() {
         ))}
       </main>
 
-      {selectedBook && (
-        <div className="modal-backdrop" onClick={() => setSelectedBook(null)}>
+      {/* Add Book Modal */}
+      {activeModal === "book" && (
+        <div className="modal-backdrop" onClick={() => setActiveModal(null)}>
+          <div className="book-modal modal-wide" onClick={(e) => e.stopPropagation()}>
+            <h2>Add a Book</h2>
+
+            <div className="shelf-picker">
+              <label htmlFor="book-shelf-select">Place on:</label>
+              <select
+                id="book-shelf-select"
+                value={targetShelfId}
+                onChange={(e) => setTargetShelfId(e.target.value)}
+              >
+                <option value="shelf-1">Top Shelf</option>
+                <option value="shelf-2">Middle Shelf</option>
+                <option value="shelf-3">Bottom Shelf</option>
+              </select>
+            </div>
+
+            <form className="search-form" onSubmit={handleSearchBooks}>
+              <input
+                type="text"
+                placeholder="Search title or author (e.g. Pride and Prejudice)..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                autoFocus
+              />
+              <button type="submit" className="btn-primary" disabled={isSearching}>
+                {isSearching ? "..." : "Search"}
+              </button>
+            </form>
+
+            <div className="search-results">
+              {searchResults.map((doc) => (
+                <div key={doc.key} className="result-row">
+                  {doc.cover_i ? (
+                    <img
+                      src={`https://covers.openlibrary.org/b/id/${doc.cover_i}-S.jpg`}
+                      alt={doc.title}
+                      className="result-cover"
+                    />
+                  ) : (
+                    <div className="result-cover placeholder">📖</div>
+                  )}
+                  <div className="result-info">
+                    <strong>{doc.title}</strong>
+                    <span>{doc.author_name?.[0] || "Unknown Author"}</span>
+                  </div>
+                  <button className="btn-add-small" onClick={() => handleAddBook(doc)}>
+                    Add
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Add Decor Modal */}
+      {activeModal === "decor" && (
+        <div className="modal-backdrop" onClick={() => setActiveModal(null)}>
+          <div className="book-modal modal-wide" onClick={(e) => e.stopPropagation()}>
+            <h2>Add Shelf Decor</h2>
+
+            <div className="shelf-picker">
+              <label htmlFor="decor-shelf-select">Place on:</label>
+              <select
+                id="decor-shelf-select"
+                value={targetShelfId}
+                onChange={(e) => setTargetShelfId(e.target.value)}
+              >
+                <option value="shelf-1">Top Shelf</option>
+                <option value="shelf-2">Middle Shelf</option>
+                <option value="shelf-3">Bottom Shelf</option>
+              </select>
+            </div>
+
+            <div className="decor-grid">
+              {DECOR_CATALOG.map((decor) => (
+                <button
+                  key={decor.label}
+                  className="decor-card"
+                  onClick={() => handleAddDecor(decor)}
+                >
+                  <span className="decor-card-emoji">{decor.emoji}</span>
+                  <span className="decor-card-label">{decor.label}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Inspect / Remove Item Modal */}
+      {selectedItem && (
+        <div className="modal-backdrop" onClick={() => setSelectedItem(null)}>
           <div className="book-modal" onClick={(e) => e.stopPropagation()}>
-            <div
-              className="modal-accent"
-              style={{ backgroundColor: selectedBook.color }}
-            />
-            <h2>{selectedBook.title}</h2>
-            <p className="modal-author">by {selectedBook.author}</p>
-            <p className="modal-meta">{selectedBook.pages} pages</p>
+            {selectedItem.type === "book" ? (
+              <>
+                <div
+                  className="modal-accent"
+                  style={{ backgroundColor: selectedItem.color }}
+                />
+                {selectedItem.coverUrl && (
+                  <img
+                    src={selectedItem.coverUrl}
+                    alt={selectedItem.title}
+                    className="modal-cover"
+                  />
+                )}
+                <h2>{selectedItem.title}</h2>
+                <p className="modal-author">by {selectedItem.author}</p>
+                <p className="modal-meta">{selectedItem.pages} pages</p>
+              </>
+            ) : (
+              <>
+                <div className="modal-decor-preview">{selectedItem.emoji}</div>
+                <h2>{selectedItem.label}</h2>
+                <p className="modal-meta">Shelf decoration</p>
+              </>
+            )}
+
             <div className="modal-actions">
               <button
                 className="btn-remove"
-                onClick={() => handleRemoveItem(selectedBook.shelfId, selectedBook.id)}
+                onClick={() => handleRemoveItem(selectedItem.shelfId, selectedItem.id)}
               >
-                Remove from Shelf
+                Remove
               </button>
-              <button className="btn-close" onClick={() => setSelectedBook(null)}>
+              <button className="btn-close" onClick={() => setSelectedItem(null)}>
                 Close
               </button>
             </div>
