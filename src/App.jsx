@@ -68,6 +68,10 @@ export default function App() {
   const [searchResults, setSearchResults] = useState([]);
   const [isSearching, setIsSearching] = useState(false);
 
+  // Drag-and-drop state
+  const [draggedItem, setDraggedItem] = useState(null); // { shelfId, itemId }
+  const [dragOverTarget, setDragOverTarget] = useState(null); // { shelfId, itemId | null }
+
   // Auto-save whenever shelves change
   useEffect(() => {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(shelves));
@@ -147,11 +151,122 @@ export default function App() {
     setSelectedItem(null);
   };
 
+  // --- Drag-and-Drop Handlers ---
+  const handleDragStart = (e, shelfId, itemId) => {
+    setDraggedItem({ shelfId, itemId });
+    e.dataTransfer.effectAllowed = "move";
+    e.dataTransfer.setData("text/plain", itemId);
+  };
+
+  const handleDragEnd = () => {
+    setDraggedItem(null);
+    setDragOverTarget(null);
+  };
+
+  const handleDragOverItem = (e, shelfId, itemId) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (
+      dragOverTarget?.shelfId !== shelfId ||
+      dragOverTarget?.itemId !== itemId
+    ) {
+      setDragOverTarget({ shelfId, itemId });
+    }
+  };
+
+  const handleDragOverShelf = (e, shelfId) => {
+    e.preventDefault();
+    if (
+      dragOverTarget?.shelfId !== shelfId ||
+      dragOverTarget?.itemId !== null
+    ) {
+      setDragOverTarget({ shelfId, itemId: null });
+    }
+  };
+
+  const handleDropOnItem = (e, destShelfId, destItemId) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (
+      !draggedItem ||
+      (draggedItem.shelfId === destShelfId && draggedItem.itemId === destItemId)
+    ) {
+      handleDragEnd();
+      return;
+    }
+
+    setShelves((prev) => {
+      const sourceShelf = prev.find((s) => s.id === draggedItem.shelfId);
+      const movedItem = sourceShelf?.items.find((i) => i.id === draggedItem.itemId);
+      if (!movedItem) return prev;
+
+      return prev.map((shelf) => {
+        // Reorder within the same shelf
+        if (shelf.id === draggedItem.shelfId && shelf.id === destShelfId) {
+          const newItems = [...shelf.items];
+          const fromIndex = newItems.findIndex((i) => i.id === draggedItem.itemId);
+          const toIndex = newItems.findIndex((i) => i.id === destItemId);
+          const [removed] = newItems.splice(fromIndex, 1);
+          newItems.splice(toIndex, 0, removed);
+          return { ...shelf, items: newItems };
+        }
+        // Remove from original shelf
+        if (shelf.id === draggedItem.shelfId) {
+          return {
+            ...shelf,
+            items: shelf.items.filter((i) => i.id !== draggedItem.itemId),
+          };
+        }
+        // Insert into new shelf before hovered item
+        if (shelf.id === destShelfId) {
+          const newItems = [...shelf.items];
+          const toIndex = newItems.findIndex((i) => i.id === destItemId);
+          newItems.splice(toIndex, 0, movedItem);
+          return { ...shelf, items: newItems };
+        }
+        return shelf;
+      });
+    });
+
+    handleDragEnd();
+  };
+
+  const handleDropOnShelf = (e, destShelfId) => {
+    e.preventDefault();
+    if (!draggedItem) return;
+
+    setShelves((prev) => {
+      const sourceShelf = prev.find((s) => s.id === draggedItem.shelfId);
+      const movedItem = sourceShelf?.items.find((i) => i.id === draggedItem.itemId);
+      if (!movedItem) return prev;
+
+      return prev.map((shelf) => {
+        // Dropped onto empty space at the end of the same shelf
+        if (shelf.id === draggedItem.shelfId && shelf.id === destShelfId) {
+          const remaining = shelf.items.filter((i) => i.id !== draggedItem.itemId);
+          return { ...shelf, items: [...remaining, movedItem] };
+        }
+        if (shelf.id === draggedItem.shelfId) {
+          return {
+            ...shelf,
+            items: shelf.items.filter((i) => i.id !== draggedItem.itemId),
+          };
+        }
+        if (shelf.id === destShelfId) {
+          return { ...shelf, items: [...shelf.items, movedItem] };
+        }
+        return shelf;
+      });
+    });
+
+    handleDragEnd();
+  };
+
   return (
     <div className="nook-page">
       <header className="nook-header">
         <h1>Nookery</h1>
-        <p>Curate your cozy digital bookshelf.</p>
+        <p>Drag books and decor to rearrange your shelves. Click any item to inspect.</p>
         <div className="toolbar">
           <button className="btn-primary" onClick={() => setActiveModal("book")}>
             + Add Book
@@ -163,39 +278,67 @@ export default function App() {
       </header>
 
       <main className="bookcase">
-        {shelves.map((shelf) => (
-          <div key={shelf.id} className="shelf-row">
-            <div className="shelf-items">
-              {shelf.items.map((item) =>
-                item.type === "book" ? (
-                  <button
-                    key={item.id}
-                    className="book-spine"
-                    style={{
-                      backgroundColor: item.color,
-                      width: `${getSpineWidth(item.pages)}px`,
-                      height: `${item.height}px`,
-                    }}
-                    onClick={() => setSelectedItem({ ...item, shelfId: shelf.id })}
-                    title={`${item.title} by ${item.author}`}
-                  >
-                    <span className="spine-title">{item.title}</span>
-                  </button>
-                ) : (
-                  <button
-                    key={item.id}
-                    className="decor-item"
-                    onClick={() => setSelectedItem({ ...item, shelfId: shelf.id })}
-                    title={item.label}
-                  >
-                    {item.emoji}
-                  </button>
-                )
-              )}
+        {shelves.map((shelf) => {
+          const isShelfDropTarget =
+            dragOverTarget?.shelfId === shelf.id && dragOverTarget?.itemId === null;
+
+          return (
+            <div
+              key={shelf.id}
+              className={`shelf-row ${isShelfDropTarget ? "shelf-drag-over" : ""}`}
+              onDragOver={(e) => handleDragOverShelf(e, shelf.id)}
+              onDrop={(e) => handleDropOnShelf(e, shelf.id)}
+            >
+              <div className="shelf-items">
+                {shelf.items.map((item) => {
+                  const isDragging = draggedItem?.itemId === item.id;
+                  const isDragOver =
+                    dragOverTarget?.itemId === item.id && !isDragging;
+
+                  return item.type === "book" ? (
+                    <button
+                      key={item.id}
+                      draggable
+                      onDragStart={(e) => handleDragStart(e, shelf.id, item.id)}
+                      onDragEnd={handleDragEnd}
+                      onDragOver={(e) => handleDragOverItem(e, shelf.id, item.id)}
+                      onDrop={(e) => handleDropOnItem(e, shelf.id, item.id)}
+                      className={`book-spine ${isDragging ? "is-dragging" : ""} ${
+                        isDragOver ? "is-drag-over" : ""
+                      }`}
+                      style={{
+                        backgroundColor: item.color,
+                        width: `${getSpineWidth(item.pages)}px`,
+                        height: `${item.height}px`,
+                      }}
+                      onClick={() => setSelectedItem({ ...item, shelfId: shelf.id })}
+                      title={`${item.title} by ${item.author}`}
+                    >
+                      <span className="spine-title">{item.title}</span>
+                    </button>
+                  ) : (
+                    <button
+                      key={item.id}
+                      draggable
+                      onDragStart={(e) => handleDragStart(e, shelf.id, item.id)}
+                      onDragEnd={handleDragEnd}
+                      onDragOver={(e) => handleDragOverItem(e, shelf.id, item.id)}
+                      onDrop={(e) => handleDropOnItem(e, shelf.id, item.id)}
+                      className={`decor-item ${isDragging ? "is-dragging" : ""} ${
+                        isDragOver ? "is-drag-over" : ""
+                      }`}
+                      onClick={() => setSelectedItem({ ...item, shelfId: shelf.id })}
+                      title={item.label}
+                    >
+                      {item.emoji}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="shelf-plank" />
             </div>
-            <div className="shelf-plank" />
-          </div>
-        ))}
+          );
+        })}
       </main>
 
       {/* Add Book Modal */}
