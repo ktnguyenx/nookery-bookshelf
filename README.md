@@ -1,5 +1,7 @@
 # Nookery
 
+**Live Demo:** [nookery-bookshelf.vercel.app](https://your-url.vercel.app)
+
 A cozy, interactive digital bookshelf built with React and Vite. Instead of tracking your reading in a spreadsheet, **Nookery** lets you place real books on wooden shelves, style the space with trinkets, and rearrange everything with drag-and-drop.
 
 ## Features

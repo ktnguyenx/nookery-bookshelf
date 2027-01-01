@@ -2,6 +2,19 @@ import { useState, useEffect } from "react";
 import "./App.css";
 
 const STORAGE_KEY = "nookery_shelves_v1";
+const THEME_STORAGE_KEY = "nookery_theme_v1";
+
+const THEMES = [
+  { id: "oak", label: "Oak" },
+  { id: "academia", label: "Dark Academia" },
+  { id: "matcha", label: "Matcha" },
+];
+
+const STATUS_OPTIONS = [
+  { id: "tbr", label: "TBR" },
+  { id: "reading", label: "Reading" },
+  { id: "read", label: "Read" },
+];
 
 const SPINE_COLORS = [
   "#C87D55", "#4A6B5D", "#5C6F8C", "#8C4A52",
@@ -26,8 +39,8 @@ const INITIAL_SHELVES = [
   {
     id: "shelf-1",
     items: [
-      { id: "b1", type: "book", title: "Dune", author: "Frank Herbert", pages: 412, color: "#C87D55", height: 182 },
-      { id: "b2", type: "book", title: "The Hobbit", author: "J.R.R. Tolkien", pages: 310, color: "#4A6B5D", height: 165 },
+      { id: "b1", type: "book", title: "Dune", author: "Frank Herbert", pages: 412, color: "#C87D55", height: 182, status: "read", rating: 5, notes: "" },
+      { id: "b2", type: "book", title: "The Hobbit", author: "J.R.R. Tolkien", pages: 310, color: "#4A6B5D", height: 165, status: "reading", rating: 0, notes: "" },
       { id: "d1", type: "decor", emoji: "🪴", label: "Potted Monstera" },
     ],
   },
@@ -35,7 +48,7 @@ const INITIAL_SHELVES = [
     id: "shelf-2",
     items: [
       { id: "d2", type: "decor", emoji: "🕯️", label: "Vanilla Candle" },
-      { id: "b5", type: "book", title: "Circe", author: "Madeline Miller", pages: 393, color: "#B88A44", height: 176 },
+      { id: "b5", type: "book", title: "Circe", author: "Madeline Miller", pages: 393, color: "#B88A44", height: 176, status: "tbr", rating: 0, notes: "" },
     ],
   },
   { id: "shelf-3", items: [] },
@@ -59,6 +72,10 @@ export default function App() {
     return saved ? JSON.parse(saved) : INITIAL_SHELVES;
   });
 
+  const [theme, setTheme] = useState(() => {
+    return localStorage.getItem(THEME_STORAGE_KEY) || "oak";
+  });
+
   const [selectedItem, setSelectedItem] = useState(null);
   const [activeModal, setActiveModal] = useState(null); // "book" | "decor" | null
   const [targetShelfId, setTargetShelfId] = useState("shelf-1");
@@ -69,13 +86,16 @@ export default function App() {
   const [isSearching, setIsSearching] = useState(false);
 
   // Drag-and-drop state
-  const [draggedItem, setDraggedItem] = useState(null); // { shelfId, itemId }
-  const [dragOverTarget, setDragOverTarget] = useState(null); // { shelfId, itemId | null }
+  const [draggedItem, setDraggedItem] = useState(null);
+  const [dragOverTarget, setDragOverTarget] = useState(null);
 
-  // Auto-save whenever shelves change
   useEffect(() => {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(shelves));
   }, [shelves]);
+
+  useEffect(() => {
+    localStorage.setItem(THEME_STORAGE_KEY, theme);
+  }, [theme]);
 
   const handleSearchBooks = async (e) => {
     e.preventDefault();
@@ -105,6 +125,9 @@ export default function App() {
       pages: doc.number_of_pages_median || 280,
       color: pickRandomColor(),
       height: pickRandomHeight(),
+      status: "tbr",
+      rating: 0,
+      notes: "",
       coverUrl: doc.cover_i
         ? `https://covers.openlibrary.org/b/id/${doc.cover_i}-M.jpg`
         : null,
@@ -138,6 +161,22 @@ export default function App() {
       )
     );
     setActiveModal(null);
+  };
+
+  const handleUpdateBook = (shelfId, itemId, updates) => {
+    setShelves((prev) =>
+      prev.map((shelf) =>
+        shelf.id === shelfId
+          ? {
+              ...shelf,
+              items: shelf.items.map((item) =>
+                item.id === itemId ? { ...item, ...updates } : item
+              ),
+            }
+          : shelf
+      )
+    );
+    setSelectedItem((prev) => (prev ? { ...prev, ...updates } : null));
   };
 
   const handleRemoveItem = (shelfId, itemId) => {
@@ -201,7 +240,6 @@ export default function App() {
       if (!movedItem) return prev;
 
       return prev.map((shelf) => {
-        // Reorder within the same shelf
         if (shelf.id === draggedItem.shelfId && shelf.id === destShelfId) {
           const newItems = [...shelf.items];
           const fromIndex = newItems.findIndex((i) => i.id === draggedItem.itemId);
@@ -210,14 +248,12 @@ export default function App() {
           newItems.splice(toIndex, 0, removed);
           return { ...shelf, items: newItems };
         }
-        // Remove from original shelf
         if (shelf.id === draggedItem.shelfId) {
           return {
             ...shelf,
             items: shelf.items.filter((i) => i.id !== draggedItem.itemId),
           };
         }
-        // Insert into new shelf before hovered item
         if (shelf.id === destShelfId) {
           const newItems = [...shelf.items];
           const toIndex = newItems.findIndex((i) => i.id === destItemId);
@@ -241,7 +277,6 @@ export default function App() {
       if (!movedItem) return prev;
 
       return prev.map((shelf) => {
-        // Dropped onto empty space at the end of the same shelf
         if (shelf.id === draggedItem.shelfId && shelf.id === destShelfId) {
           const remaining = shelf.items.filter((i) => i.id !== draggedItem.itemId);
           return { ...shelf, items: [...remaining, movedItem] };
@@ -263,10 +298,11 @@ export default function App() {
   };
 
   return (
-    <div className="nook-page">
+    <div className="nook-page" data-theme={theme}>
       <header className="nook-header">
         <h1>Nookery</h1>
-        <p>Drag books and decor to rearrange your shelves. Click any item to inspect.</p>
+        <p>Drag books and decor to rearrange. Click any book to log status & notes.</p>
+
         <div className="toolbar">
           <button className="btn-primary" onClick={() => setActiveModal("book")}>
             + Add Book
@@ -274,6 +310,17 @@ export default function App() {
           <button className="btn-secondary" onClick={() => setActiveModal("decor")}>
             + Add Decor
           </button>
+          <div className="theme-switcher">
+            {THEMES.map((t) => (
+              <button
+                key={t.id}
+                className={`theme-pill ${theme === t.id ? "active" : ""}`}
+                onClick={() => setTheme(t.id)}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
         </div>
       </header>
 
@@ -294,6 +341,7 @@ export default function App() {
                   const isDragging = draggedItem?.itemId === item.id;
                   const isDragOver =
                     dragOverTarget?.itemId === item.id && !isDragging;
+                  const isReading = item.type === "book" && item.status === "reading";
 
                   return item.type === "book" ? (
                     <button
@@ -303,17 +351,20 @@ export default function App() {
                       onDragEnd={handleDragEnd}
                       onDragOver={(e) => handleDragOverItem(e, shelf.id, item.id)}
                       onDrop={(e) => handleDropOnItem(e, shelf.id, item.id)}
-                      className={`book-spine ${isDragging ? "is-dragging" : ""} ${
-                        isDragOver ? "is-drag-over" : ""
-                      }`}
+                      className={`book-spine ${isReading ? "is-reading" : ""} ${
+                        isDragging ? "is-dragging" : ""
+                      } ${isDragOver ? "is-drag-over" : ""}`}
                       style={{
                         backgroundColor: item.color,
                         width: `${getSpineWidth(item.pages)}px`,
                         height: `${item.height}px`,
                       }}
                       onClick={() => setSelectedItem({ ...item, shelfId: shelf.id })}
-                      title={`${item.title} by ${item.author}`}
+                      title={`${item.title} by ${item.author}${
+                        isReading ? " (Currently Reading)" : ""
+                      }`}
                     >
+                      {isReading && <span className="reading-ribbon" />}
                       <span className="spine-title">{item.title}</span>
                     </button>
                   ) : (
@@ -434,7 +485,7 @@ export default function App() {
         </div>
       )}
 
-      {/* Inspect / Remove Item Modal */}
+      {/* Inspect / Edit / Remove Item Modal */}
       {selectedItem && (
         <div className="modal-backdrop" onClick={() => setSelectedItem(null)}>
           <div className="book-modal" onClick={(e) => e.stopPropagation()}>
@@ -454,6 +505,70 @@ export default function App() {
                 <h2>{selectedItem.title}</h2>
                 <p className="modal-author">by {selectedItem.author}</p>
                 <p className="modal-meta">{selectedItem.pages} pages</p>
+
+                {/* Reading Status */}
+                <div className="modal-section">
+                  <span className="modal-label">Status</span>
+                  <div className="status-pills">
+                    {STATUS_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.id}
+                        className={`status-pill ${
+                          (selectedItem.status || "read") === opt.id ? "active" : ""
+                        }`}
+                        onClick={() =>
+                          handleUpdateBook(selectedItem.shelfId, selectedItem.id, {
+                            status: opt.id,
+                          })
+                        }
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Star Rating */}
+                <div className="modal-section">
+                  <span className="modal-label">Rating</span>
+                  <div className="star-rating">
+                    {[1, 2, 3, 4, 5].map((star) => (
+                      <button
+                        key={star}
+                        className={`star-btn ${
+                          (selectedItem.rating || 0) >= star ? "filled" : ""
+                        }`}
+                        onClick={() =>
+                          handleUpdateBook(selectedItem.shelfId, selectedItem.id, {
+                            rating: selectedItem.rating === star ? 0 : star,
+                          })
+                        }
+                        aria-label={`Rate ${star} stars`}
+                      >
+                        ★
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Personal Notes */}
+                <div className="modal-section">
+                  <label className="modal-label" htmlFor="book-notes">
+                    Notes & Quotes
+                  </label>
+                  <textarea
+                    id="book-notes"
+                    className="notes-input"
+                    rows={3}
+                    placeholder="Jot down thoughts or a favorite quote..."
+                    value={selectedItem.notes || ""}
+                    onChange={(e) =>
+                      handleUpdateBook(selectedItem.shelfId, selectedItem.id, {
+                        notes: e.target.value,
+                      })
+                    }
+                  />
+                </div>
               </>
             ) : (
               <>
@@ -471,7 +586,7 @@ export default function App() {
                 Remove
               </button>
               <button className="btn-close" onClick={() => setSelectedItem(null)}>
-                Close
+                Done
               </button>
             </div>
           </div>
